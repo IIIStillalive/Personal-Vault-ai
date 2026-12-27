@@ -1,40 +1,32 @@
-# CURRENT_TASK — M3：CLI 入口与交互
+# CURRENT_TASK — M4：端到端测试与独立代码审查
 
-> 分支：`feat/m3-cli`（基于 `master` 合并提交 `8d84759`）
-> 对应 [TASK.md](TASK.md) 中的 `M3` 大阶段，严格遵守 [SPEC.md](SPEC.md) 第 4 节 CLI 契约与 [AGENTS.md](AGENTS.md) 安全红线。
-
-## 安全红线提醒（`[阻断]` 级）
-
-1. `main()` 入口**第一时间**调用 `fvault::disable_core_dump()`（失败时安全提示并继续或退出，不得静默忽略）。
-2. 口令仅通过 `read_password_no_echo()` 读入 `SecureString`（`init` 含二次确认，用 `equals_const_time()` 比对），严禁接受命令行 `--password` 参数、环境变量传密或打印口令。
-3. 严禁 `std::system()` / `popen()` / `/bin/sh -c`。
-
----
+> 分支：`feat/m4-tests-review`（基于 `master` 合并提交 `04b07fe`）
+> 对应 [TASK.md](TASK.md) 中的 `M4` 大阶段，严格遵守 [SPEC.md](SPEC.md) 第 6 节验收标准与 [AGENTS.md](AGENTS.md) 规范。
 
 ## 小阶段拆解
 
-### M3.1 实现 `src/main.cpp` 并注册 `fvault` 可执行目标
+### M4.1 编写并实测端到端集成测试 `tests/e2e_smoke.sh`
 - **目标文件路径**：
-  - `src/main.cpp`（新建）
-  - `CMakeLists.txt`（添加 `add_executable(fvault src/main.cpp)` 并链接 `fvault_core`）
+  - `tests/e2e_smoke.sh`（新建，LF 换行）
 - **变更范围**：
-  - 入口第一时间调用 `disable_core_dump()`。
-  - 解析命令行参数：`fvault <command> <vault_dir> [--mount <mount_dir>]` 及 `--help` / `-h`：
-    - `init <vault_dir> [--mount <mount_dir>]`：输入口令（非空；若长度 `< 6` 给出安全建议提示但允许或按 SPEC 提示）→ 二次确认 → `equals_const_time()` 校验 → 调用 `VaultManager::init()` → 打印加密块位置、默认挂载点与下一步 `fvault open` 命令。
-    - `open <vault_dir> [--mount <mount_dir>]`：检查状态（若已 `UNLOCKED` 幂等提示当前挂载路径并返回 `0`，无需重复输口令；若 `UNINITIALIZED` / `DIRTY` 直接报错不要求输口令）→ 输入口令 → 调用 `VaultManager::open()` → 成功打印挂载路径与使用提示，错口令/其他错误输出安全摘要并返回非零码。
-    - `lock <vault_dir> [--mount <mount_dir>]`：调用 `VaultManager::lock()` → 输出已锁定或占用进程提示。
-    - `status <vault_dir> [--mount <mount_dir>]`：调用 `VaultManager::status()` → 输出结构化状态信息（状态、后端、密文目录、挂载点、可选异常详情）。
-  - 清晰区分退出码（`0` 成功；非零失败，如参数错误、状态错误、口令错误、占用等）。
-  - 对 `open` / `lock` / `status` / `init` 的 `--mount` 参数缺失值或未知选项返回参数错误与用法说明。
+  - 在具备 `/dev/fuse` 与 `gocryptfs` 的环境中运行（如 WSL2），**默认在 `/tmp` 原生 ext4 目录**创建测试保险箱与挂载点，并通过 `trap cleanup EXIT` 确保无论成败均释放占用进程、卸载挂载点并清理临时目录。
+  - 可通过环境变量 `FVAULT_BIN` 指定二进制路径（默认 `<repo_root>/build/fvault`）。
+  - 完整覆盖 `SPEC.md` §6.2 验收场景：
+    1. **创建与加密**：`fvault init` 成功生成 `cipher/gocryptfs.conf` 与 `vault.meta`，权限为 `0700`/`0600`；`status` 为 `LOCKED`。
+    2. **错口令拦截**：`fvault open` 输入错误口令被拒绝（退出码 `3`），挂载点为空，`status` 仍为 `LOCKED`。
+    3. **正常使用**：`fvault open` 输入正确口令成功挂载，`status` 为 `UNLOCKED`；重复 `open` 幂等返回 `0`；新建、编辑、复制、删除含中文名和敏感关键字的文本文件与随机二进制文件，记录 `sha256sum`。
+    4. **占用保护验证**：启动后台子进程持有挂载点内打开文件（或 `cd` 进挂载点 `sleep`），执行 `fvault lock`，断言返回非零码（`4` / `MountBusy`）且输出占用进程提示而非静默失败；结束占用进程后继续。
+    5. **一键锁定与防读取验证**：执行 `fvault lock` 成功卸载，`status` 为 `LOCKED`，挂载点为空，在 `cipher/` 下执行 `grep -rn` 与 `strings` 验证磁盘上不存在明文敏感关键字；重复 `lock` 幂等返回 `0`。
+    6. **二次解锁完整性**：重新 `fvault open`，校验此前保存的文件 `sha256sum` 完全一致。
+    7. **再次锁定清理**：完成校验后再次 `fvault lock` 并清理临时目录。
 - **验证命令（WSL2）**：
   ```bash
   cmake -B build -DCMAKE_BUILD_TYPE=Debug
   cmake --build build -j
   ctest --test-dir build --output-on-failure
-  ./build/fvault --help
+  bash tests/e2e_smoke.sh
   ```
-  并在 WSL2 `/tmp` 下做一次 `fvault` CLI 快速烟雾验证（`init` → `status` → 错口令 `open` → 对口令 `open` → `status` → `lock` → `status`，测后清理）。
 
-### M3.2 独立审查与人工审批
+### M4.2 独立代码审查与人工审批
 - **目标文件**：`.review/latest.md`
-- **变更范围**：只读审查 `src/main.cpp` 与 `CMakeLists.txt` 变更（标注源文件真实行号），通过后由开发者批准收官 M3 并进入 M4。
+- **变更范围**：独立审查 `tests/e2e_smoke.sh`（真实行号），确认无残留资源/伪断言/硬编码口令外泄至参数或磁盘文件（测试口令仅通过 `printf '%s\n' ... | fvault ...` 管道传入），通过后由开发者批准收官 M4 并进入 M5（`README.md`）。
