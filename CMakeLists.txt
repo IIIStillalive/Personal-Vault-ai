@@ -14,6 +14,7 @@ add_library(fvault_core STATIC
     src/secure_memory.cpp
     src/process_runner.cpp
     src/mount_inspector.cpp
+    src/gocryptfs_backend.cpp
 )
 target_include_directories(fvault_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include

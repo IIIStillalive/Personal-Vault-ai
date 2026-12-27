@@ -281,26 +281,29 @@ bool is_directory_empty(const std::filesystem::path& dir,
     return check_directory_empty(dir, error_out) == DirEmptyState::Empty;
 }
 
-std::string find_busy_processes(const std::filesystem::path& mount_dir) {
+BusyProcessResult inspect_busy_processes(const std::filesystem::path& mount_dir) {
     const std::optional<std::filesystem::path> fuser_path = find_executable("fuser");
     if (!fuser_path.has_value()) {
-        return "Unable to inspect busy processes: fuser is not installed.";
+        return {BusyCheckStatus::Failed,
+                "Unable to inspect busy processes: fuser is not installed."};
     }
 
     const ProcessResult result =
         run_process({fuser_path->string(), "-m", "-v", "--", mount_dir.string()});
     if (!result.started) {
-        return "Failed to execute fuser: " + result.error_message;
+        return {BusyCheckStatus::Failed,
+                "Failed to execute fuser: " + result.error_message};
     }
     if (result.term_signal != 0) {
-        return "fuser terminated by signal " + std::to_string(result.term_signal) + ".";
+        return {BusyCheckStatus::Failed,
+                "fuser terminated by signal " + std::to_string(result.term_signal) + "."};
     }
 
     const std::string out = trim_copy(result.stdout_data);
     const std::string err = trim_copy(result.stderr_data);
 
     if (result.exit_code == 1 && out.empty() && err.empty()) {
-        return {};
+        return {BusyCheckStatus::NoBusy, {}};
     }
 
     std::string summary;
@@ -313,13 +316,20 @@ std::string find_busy_processes(const std::filesystem::path& mount_dir) {
     }
 
     if (result.exit_code == 0) {
-        return summary.empty() ? "Mount point is busy (fuser returned 0)." : summary;
+        return {BusyCheckStatus::Busy,
+                summary.empty() ? "Mount point is busy (fuser returned 0)." : summary};
     }
 
     if (!summary.empty()) {
-        return "fuser exited with code " + std::to_string(result.exit_code) + ": " + summary;
+        return {BusyCheckStatus::Failed,
+                "fuser exited with code " + std::to_string(result.exit_code) + ": " + summary};
     }
-    return "fuser exited with code " + std::to_string(result.exit_code) + ".";
+    return {BusyCheckStatus::Failed,
+            "fuser exited with code " + std::to_string(result.exit_code) + "."};
+}
+
+std::string find_busy_processes(const std::filesystem::path& mount_dir) {
+    return inspect_busy_processes(mount_dir).detail;
 }
 
 }  // namespace fvault

@@ -1,75 +1,70 @@
-# CURRENT_TASK — M1：底层安全与系统模块
+# CURRENT_TASK — M2：加密后端与状态机
 
-> 分支：`feat/m1-secure-sys`（基于 `master` 基线提交 `e6c15b8`）
-> 对应 [TASK.md](TASK.md) 中的 `M1` 大阶段，严格遵守 [SPEC.md](SPEC.md) 与 [AGENTS.md](AGENTS.md) 安全红线。
+> 分支：`feat/m2-backend`（基于 `master` 合并提交 `251d241`）
+> 对应 [TASK.md](TASK.md) 中的 `M2` 大阶段，严格遵守 [SPEC.md](SPEC.md) 的接口契约与 [AGENTS.md](AGENTS.md) 安全红线。
 
-## 安全红线提醒（`[阻断]` 级）
+## 安全与架构红线
 
-1. 严禁 `std::system()`、`popen()` 或 `/bin/sh -c`；外部命令仅通过 `fork()` + `execvp()` + `pipe()` 参数数组调用。
-2. 口令绝不能出现在命令行参数、环境变量、日志、错误提示或磁盘临时文件中，仅通过匿名管道写入子进程 `stdin` 后立即 `close()`。
-3. 口令存放在 `SecureString`（禁用拷贝、支持移动、尽力 `mlock()`），析构/释放前必须调用 `explicit_bzero()`。
-4. 入口/模块支持 `prctl(PR_SET_DUMPABLE, 0)`；读取口令必须关闭终端 `ECHO` 并在正常退出、异常、`SIGINT` 下可靠恢复。
-5. `fork()` 后父进程必须 `waitpid()` 回收防止僵尸进程；子进程 `execvp()` 失败必须调用 `_exit(127)`。
-6. 所有系统调用（`pipe`/`fork`/`read`/`write`/`waitpid`/`open`/`dup2`/`tcgetattr`/`tcsetattr` 等）必须检查返回值并处理 `EINTR`。
+1. `IVaultBackend` 接口签名严格对齐 `SPEC.md` 第 5.2 节，不得擅自更改。
+2. `VaultManager` 只能依赖 `IVaultBackend` 抽象接口，不得直接耦合 `gocryptfs` 细节。
+3. 严禁 `std::system()` / `popen()` / `/bin/sh -c`；所有外部命令通过 `fvault::run_process()` 参数数组调用。
+4. 口令仅通过 `SecureString` + `stdin` 管道传递，严禁出现在参数、日志、错误消息或临时文件中。
+5. 优先复用 `include/fvault/sys_utils.hpp`（`UniqueFd`、`format_errno_message`），不重复造轮子。
 
 ---
 
 ## 小阶段拆解
 
-### M1.1 实现 `secure_memory` 模块
+### M2.1 定义 `IVaultBackend` 接口与错误码
 - **目标文件路径**：
-  - `include/fvault/secure_memory.hpp`
-  - `src/secure_memory.cpp`
+  - `include/fvault/vault_backend.hpp`（新建）
 - **变更范围**：
-  - `SecureString`：禁用拷贝构造/赋值，支持移动构造/赋值；构造/扩容/写入时尽力 `mlock()`（失败降级不崩溃）；释放/析构前 `explicit_bzero()` + `munlock()`；提供 `append`/`clear`/`c_str`/`data`/`size`/`empty`/`reserve` 等安全接口（避免对外暴露可拷贝的 `std::string`）。
-  - `disable_core_dump()`：调用 `prctl(PR_SET_DUMPABLE, 0)` 并返回结果。
-  - `read_password_no_echo(const std::string& prompt, SecureString& out)`：RAII 封装 `termios` 关闭 `ECHO`（及 `SIGINT` 恢复机制），安全读取一行口令写入 `out`（支持非 TTY 标准输入测试回退）。
-- **测试文件与验证命令**：
-  - `tests/test_m1_modules.cpp`（或 `tests/test_secure_memory.cpp`）：验证 `SecureString` 移动/清零/长度、无回显接口非 TTY 输入。
-  - WSL2 验证：
-    ```bash
-    cmake -B build -DCMAKE_BUILD_TYPE=Debug
-    cmake --build build -j
-    ctest --test-dir build --output-on-failure
-    ```
+  - 严格按 `SPEC.md` 第 5.2 节定义：`enum class VaultError`、`struct BackendResult`、`class IVaultBackend`。
+  - 提供轻量的 `inline const char* to_string(VaultError)` 或 `error_message` 辅助（可选，不影响接口签名）。
 
-### M1.2 实现 `process_runner` 模块
+### M2.2 实现 `GocryptfsBackend`
 - **目标文件路径**：
-  - `include/fvault/process_runner.hpp`
-  - `src/process_runner.cpp`
+  - `include/fvault/gocryptfs_backend.hpp`（新建）
+  - `src/gocryptfs_backend.cpp`（新建）
+  - `CMakeLists.txt`（将 `src/gocryptfs_backend.cpp` 加入 `fvault_core`）
 - **变更范围**：
-  - 定义 `ProcessResult { int exit_code; int term_signal; std::string stdout_data; std::string stderr_data; bool started; std::string error_message; }`。
-  - 定义 `run_process(const std::vector<std::string>& args, const SecureString* stdin_secret = nullptr)`：
-    - 使用 RAII 封装文件描述符（`UniqueFd`）管理所有管道端。
-    - `fork()` + `execvp()` + `pipe()`（stdin/stdout/stderr），严禁 Shell 拼接。
-    - 若传入 `stdin_secret`，仅通过 `stdin` 管道写入口令及 `\n`（处理 `EINTR` / `SIGPIPE` / 部分写），写完立即关闭写端。
-    - 父进程使用 `poll()`（或非阻塞并发读写）同时抽空 `stdout` 与 `stderr` 防止管道死锁，并 `waitpid()`（处理 `EINTR`）回收子进程。
-    - 子进程 `execvp()` 失败调用 `_exit(127)`；设置 `FD_CLOEXEC` 防止无关 fd 泄漏。
-  - 提供 `find_executable(const std::string& name)` 辅助检查命令是否存在（`PATH` 查找或 `access(..., X_OK)`）。
-- **测试文件与验证命令**：
-  - `tests/test_m1_modules.cpp`：验证正常命令执行、stdout/stderr 捕获、stdin 管道传密（`cat` 回读仅在测试内存验证）、不存在命令返回 `127`、参数含空格/特殊字符不被 Shell 解析。
-  - WSL2 验证命令同上。
+  - `name()` 返回 `"gocryptfs"`。
+  - `init(cipher_dir, password)`：
+    - 检查 `find_executable("gocryptfs")`（缺失返回 `BackendNotFound`）；
+    - 创建 `cipher_dir`（若不存在）并设置权限 `0700`（失败返回 `IoError`）；
+    - 调用 `run_process({gocryptfs, "-init", "-q", "--", cipher_dir.string()}, &password)`；
+    - 仅以退出码判定成败（WSL2 无 rsyslog 时 stderr 会有无害 `SwitchToSyslog` 提示，不误判）。
+  - `mount(cipher_dir, mount_dir, password)`：
+    - 检查 `find_executable("gocryptfs")`；
+    - 调用 `run_process({gocryptfs, "-q", "--", cipher_dir.string(), mount_dir.string()}, &password)`；
+    - 退出码 `12` 映射为 `VaultError::InvalidPassword`（固定安全文案“口令错误，拒绝访问”）；
+    - 其他非零退出码返回 `IoError`/`UnknownError` 安全摘要（绝不包含口令）。
+  - `unmount(mount_dir)`：
+    - 调用 `::sync()` 促使脏页落盘；
+    - 查找 `fusermount3`（缺失则回退 `fusermount`，均缺失返回 `BackendNotFound`）；
+    - 调用 `run_process({fusermount_bin, "-u", "--", mount_dir.string()})`；
+    - 若失败，调用 `find_busy_processes(mount_dir)`：若检测到占用进程（或错误文本含 `busy`/`Device or resource busy`），返回 `VaultError::MountBusy` 并附带占用进程信息。
+  - **额外验证**：编写/扩展最小测试（如 `tests/test_m2_gocryptfs_backend.cpp` 或复用真实 `gocryptfs` smoke）验证错口令返回 `InvalidPassword`、对口令挂载/卸载（注意在 WSL2 原生 `/tmp` 执行，测后清理）。
+- **验证命令（WSL2）**：
+  ```bash
+  cmake -B build -DCMAKE_BUILD_TYPE=Debug
+  cmake --build build -j
+  ctest --test-dir build --output-on-failure
+  ```
 
-### M1.3 实现 `mount_inspector` 模块
+### M2.3 实现 `VaultManager` 与 `vault.meta` 读写
 - **目标文件路径**：
-  - `include/fvault/mount_inspector.hpp`
-  - `src/mount_inspector.cpp`
-  - `CMakeLists.txt`（注册静态库 `fvault_core` 及 M1 单元测试目标 `test_m1_modules`）
+  - `include/fvault/vault_manager.hpp`（新建）
+  - `src/vault_manager.cpp`（新建）
+  - `CMakeLists.txt`（加入 `src/vault_manager.cpp`）
+  - `tests/test_vault_manager.cpp`（新建，基于 `MockBackend` 单元测试）
 - **变更范围**：
-  - 解析 `/proc/self/mounts`（支持传入测试流/字符串或默认路径以利单测），正确解码 `\040` 等八进制转义，提供：
-    - `find_mount_entry(const std::filesystem::path& mount_dir)`（返回是否存在、fstype 如 `fuse.gocryptfs`、source）
-    - `is_mounted_as(const std::filesystem::path& mount_dir, const std::string& fstype)`
-    - `is_directory_empty(const std::filesystem::path& dir)`
-    - `find_busy_processes(const std::filesystem::path& mount_dir)`（通过 `process_runner` 调用 `fuser -m <mount_dir>`，严禁 Shell 拼接）
-- **测试文件与验证命令**：
-  - `tests/test_m1_modules.cpp`：验证 `/proc/self/mounts` 解析（含空格路径转义 `\040`）、`is_directory_empty`（空目录/非空目录/不存在）、`find_mount_entry`。
-  - WSL2 验证：
-    ```bash
-    cmake -B build -DCMAKE_BUILD_TYPE=Debug
-    cmake --build build -j
-    ctest --test-dir build --output-on-failure
-    ```
+  - 定义 `enum class VaultState { Uninitialized, Locked, Unlocked, Dirty }` 与 `struct VaultStatus` / `struct VaultMeta`。
+  - 实现 `vault.meta`（`version=1`, `backend=...`, `default_mount=...`）解析与原子写入（临时文件 + `fsync` + `rename`）。
+  - 串联 `status()`、`init()`、`open()`、`lock()` 业务编排与前置安全校验（严格依赖 `IVaultBackend` 抽象接口）。
+  - `tests/test_vault_manager.cpp` 覆盖 `SPEC.md` 第 6.1 节全部单测场景。
+- **验证命令（WSL2）**：同上。
 
-### M1.4 独立审查与人工审批
-- **目标文件**：`.review/latest.md`（审查输出）
-- **变更范围**：对 M1 全部 `git diff` 进行独立审查（按 `[阻断]` / `[警告]` / `[建议]` 分级输出），修复问题并复跑测试后交开发者审核。
+### M2.4 M2 独立审查与人工审批
+- **目标文件**：`.review/latest.md`
+- **变更范围**：独立审查全部 M2 改动，通过后由开发者批准收官 M2。

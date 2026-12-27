@@ -533,16 +533,28 @@ void test_mount_inspector_dir_empty_and_busy() {
     CHECK(fvault::check_directory_empty(nonexistent, &err) == fvault::DirEmptyState::NotFound);
     CHECK(!fvault::is_directory_empty(nonexistent, &err));
 
-    // Safe invocation of find_busy_processes (including shell-like characters).
-    const std::string busy_missing =
-        fvault::find_busy_processes(base / "no_such; echo INJECTED");
+    // Safe invocation of inspect_busy_processes / find_busy_processes (including shell-like characters).
+    const fs::path missing_with_meta = base / "no_such; echo INJECTED";
+    const fvault::BusyProcessResult busy_missing_res =
+        fvault::inspect_busy_processes(missing_with_meta);
+    CHECK(busy_missing_res.status == fvault::BusyCheckStatus::Failed);
+    CHECK(!busy_missing_res.detail.empty());
+    CHECK(busy_missing_res.detail != "INJECTED");
+    CHECK(busy_missing_res.detail.find("INJECTED\n") == std::string::npos);
+    CHECK(busy_missing_res.detail.find("\nINJECTED") == std::string::npos);
+
+    const std::string busy_missing = fvault::find_busy_processes(missing_with_meta);
     CHECK(!busy_missing.empty());
-    CHECK(busy_missing != "INJECTED");
-    CHECK(busy_missing.find("INJECTED\n") == std::string::npos);
-    CHECK(busy_missing.find("\nINJECTED") == std::string::npos);
+    CHECK(busy_missing == busy_missing_res.detail);
 
     const fs::path empty_sub = base / "empty_sub";
     CHECK(fs::create_directories(empty_sub, ec));
+    const fvault::BusyProcessResult busy_empty_res = fvault::inspect_busy_processes(empty_sub);
+    if (busy_empty_res.status == fvault::BusyCheckStatus::NoBusy) {
+        CHECK(busy_empty_res.detail.empty());
+    } else {
+        CHECK(!busy_empty_res.detail.empty());
+    }
     const std::string busy_empty = fvault::find_busy_processes(empty_sub);
     // fuser -m inspects the containing filesystem, so either empty (no busy PIDs)
     // or a safe non-empty summary is acceptable; ensure no shell-like sentinel error.
