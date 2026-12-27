@@ -49,13 +49,13 @@
 
 ## M4：测试与独立代码审查
 
-- [ ] **单元测试**（`tests/test_vault_manager.cpp`）
+- [x] **单元测试**（`tests/test_vault_manager.cpp`）
   - 基于 `MockBackend` 覆盖：`NotInitialized` 拦截、口令错误、重复 `open`/`lock` 幂等、挂载点非空拦截、`MountBusy` 透传、`vault.meta` 容错解析。
   - 运行 `ctest --output-on-failure` 全部通过。
-- [ ] **端到端集成测试**（`tests/e2e_smoke.sh`）
+- [x] **端到端集成测试**（`tests/e2e_smoke.sh`）
   - 自动验证：创建 → 错口令拒绝 → 对口令挂载 → 读写含中文与敏感关键字的文件 → 一键锁定 → 挂载点为空且 `cipher/` 下 `grep`/`strings` 无明文 → 再次挂载校验 `sha256sum` 一致。
   - 验证占用保护：挂载点被进程占用时执行 `fvault lock`，正确提示占用进程而非静默失败。
-- [ ] **独立上下文 Code Review**
+- [x] **独立上下文 Code Review**
   - 新开独立上下文，仅传入 `SPEC.md` 与 `git diff`，按 `[阻断]` / `[警告]` / `[建议]` 输出审查结果至 `.review/latest.md`。
   - 人工核对并修复所有 `[阻断]` 项及合理 `[警告]` 项，复跑全部测试。
 
