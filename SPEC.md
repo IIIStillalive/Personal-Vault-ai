@@ -31,6 +31,7 @@ filevault/
 ├── README.md
 ├── include/
 │   └── fvault/
+│       ├── sys_utils.hpp          # 基础设施公共头（UniqueFd、线程安全错误格式化）
 │       ├── secure_memory.hpp      # SecureString、终端无回显、防转储
 │       ├── process_runner.hpp     # fork/execve/pipe 安全子进程执行器
 │       ├── vault_backend.hpp      # IVaultBackend 抽象接口与错误码定义

@@ -3,6 +3,7 @@
 #endif
 
 #include "fvault/process_runner.hpp"
+#include "fvault/sys_utils.hpp"
 
 #include <fcntl.h>
 #include <poll.h>
@@ -23,54 +24,6 @@ namespace {
 
 constexpr size_t kIoChunkSize = 4096u;
 constexpr size_t kMaxCaptureBytes = 4u * 1024u * 1024u;
-
-std::string format_errno_message(const char* prefix, int errnum) {
-    std::string msg(prefix);
-    msg += std::strerror(errnum);
-    return msg;
-}
-
-class UniqueFd {
-public:
-    UniqueFd() noexcept = default;
-    explicit UniqueFd(int fd) noexcept
-        : fd_(fd) {}
-
-    ~UniqueFd() noexcept {
-        reset();
-    }
-
-    UniqueFd(const UniqueFd&) = delete;
-    UniqueFd& operator=(const UniqueFd&) = delete;
-
-    UniqueFd(UniqueFd&& other) noexcept
-        : fd_(std::exchange(other.fd_, -1)) {}
-
-    UniqueFd& operator=(UniqueFd&& other) noexcept {
-        if (this != &other) {
-            reset();
-            fd_ = std::exchange(other.fd_, -1);
-        }
-        return *this;
-    }
-
-    int get() const noexcept { return fd_; }
-    bool valid() const noexcept { return fd_ >= 0; }
-
-    void reset(int new_fd = -1) noexcept {
-        if (fd_ >= 0) {
-            (void)::close(fd_);
-        }
-        fd_ = new_fd;
-    }
-
-    int release() noexcept {
-        return std::exchange(fd_, -1);
-    }
-
-private:
-    int fd_ = -1;
-};
 
 class SigpipeIgnoreGuard {
 public:

@@ -2,6 +2,7 @@
 #define _DEFAULT_SOURCE 1
 #endif
 
+#include "fvault/mount_inspector.hpp"
 #include "fvault/process_runner.hpp"
 #include "fvault/secure_memory.hpp"
 
@@ -13,6 +14,8 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -396,6 +399,159 @@ void test_process_runner_basic_and_errors() {
     CHECK(large_out.stdout_data.size() == 131072u);
 }
 
+void test_mount_inspector_parse_and_find() {
+    // 1. Parsing regular lines, octal escapes (\040, \134, \011, \012), and malformed lines.
+    const std::string sample =
+        "/dev/sda1 / ext4 rw,relatime 0 0\n"
+        "gocryptfs /home/alice/my\\040vault fuse.gocryptfs rw,nosuid,nodev 0 0\n"
+        "src\\134dir /mnt/a\\011b\\012c fuse.gocryptfs ro 0 0\n"
+        "malformed_short_line only_two\n"
+        "only three fields\n"
+        "\n"
+        "   \t  \n"
+        // Stacking: second entry on /mnt/stacked must win.
+        "tmpfs /mnt/stacked tmpfs rw 0 0\n"
+        "/home/alice/cipher /mnt/stacked fuse.gocryptfs rw,nodev 0 0\n";
+
+    const auto entries = fvault::parse_mounts_text(sample);
+    CHECK(entries.size() == 5u);
+    if (entries.size() == 5u) {
+        CHECK(entries[0].source == "/dev/sda1");
+        CHECK(entries[0].mount_point == "/");
+        CHECK(entries[0].fs_type == "ext4");
+        CHECK(entries[0].options == "rw,relatime");
+
+        CHECK(entries[1].source == "gocryptfs");
+        CHECK(entries[1].mount_point == "/home/alice/my vault");
+        CHECK(entries[1].fs_type == "fuse.gocryptfs");
+        CHECK(entries[1].options == "rw,nosuid,nodev");
+
+        CHECK(entries[2].source == "src\\dir");
+        CHECK(entries[2].mount_point == "/mnt/a\tb\nc");
+        CHECK(entries[2].fs_type == "fuse.gocryptfs");
+        CHECK(entries[2].options == "ro");
+    }
+
+    // 2. Exact match, trailing slash normalization, space escape, stacking, and miss.
+    const auto root = fvault::find_mount_entry_in_text(sample, "/");
+    CHECK(root.has_value());
+    if (root.has_value()) {
+        CHECK(root->fs_type == "ext4");
+    }
+
+    const auto spaced = fvault::find_mount_entry_in_text(sample, "/home/alice/my vault");
+    CHECK(spaced.has_value());
+    if (spaced.has_value()) {
+        CHECK(spaced->fs_type == "fuse.gocryptfs");
+    }
+
+    const auto spaced_slash = fvault::find_mount_entry_in_text(sample, "/home/alice/my vault/");
+    CHECK(spaced_slash.has_value());
+    if (spaced_slash.has_value()) {
+        CHECK(spaced_slash->mount_point == "/home/alice/my vault");
+    }
+
+    const auto stacked = fvault::find_mount_entry_in_text(sample, "/mnt/stacked/");
+    CHECK(stacked.has_value());
+    if (stacked.has_value()) {
+        CHECK(stacked->source == "/home/alice/cipher");
+        CHECK(stacked->fs_type == "fuse.gocryptfs");
+    }
+
+    const auto missing = fvault::find_mount_entry_in_text(sample, "/does/not/exist");
+    CHECK(!missing.has_value());
+
+    const auto empty_query = fvault::find_mount_entry_in_text(sample, "");
+    CHECK(!empty_query.has_value());
+
+    // Lexical normalization with .. segment should match without filesystem stat.
+    const auto lexical = fvault::find_mount_entry_in_text(sample, "/home/alice/other/../my vault/");
+    CHECK(lexical.has_value());
+    if (lexical.has_value()) {
+        CHECK(lexical->mount_point == "/home/alice/my vault");
+    }
+
+    // Invalid and boundary octal escape sequences must be preserved literally.
+    const std::string edge_escapes =
+        "dev\\777src /mnt/a\\777b\\089c\\04 ext4 rw 0 0\n";
+    const auto edge_entries = fvault::parse_mounts_text(edge_escapes);
+    CHECK(edge_entries.size() == 1u);
+    if (edge_entries.size() == 1u) {
+        CHECK(edge_entries[0].source == "dev\\777src");
+        CHECK(edge_entries[0].mount_point == "/mnt/a\\777b\\089c\\04");
+    }
+
+    // 3. Real /proc/self/mounts check for root mount (and stale error_out must be cleared).
+    std::string err = "stale error";
+    const auto real_root = fvault::find_mount_entry("/", &err);
+    CHECK(real_root.has_value());
+    CHECK(err.empty());
+    if (real_root.has_value()) {
+        CHECK(real_root->mount_point == "/");
+        err = "stale error";
+        CHECK(fvault::is_mounted_as("/", real_root->fs_type, &err));
+        CHECK(err.empty());
+        err = "stale error";
+        CHECK(!fvault::is_mounted_as("/", "definitely_not_a_fs_type_xyz", &err));
+        CHECK(err.empty());
+    }
+}
+
+void test_mount_inspector_dir_empty_and_busy() {
+    namespace fs = std::filesystem;
+
+    std::error_code ec;
+    const fs::path base = fs::temp_directory_path(ec) /
+                          ("fvault_m1_3_test_" + std::to_string(::getpid()));
+    fs::remove_all(base, ec);
+    CHECK(fs::create_directories(base, ec));
+
+    std::string err = "stale error";
+    CHECK(fvault::check_directory_empty(base, &err) == fvault::DirEmptyState::Empty);
+    CHECK(err.empty());
+    err = "stale error";
+    CHECK(fvault::is_directory_empty(base, &err));
+    CHECK(err.empty());
+
+    const auto empty_path_state = fvault::check_directory_empty("", &err);
+    CHECK(empty_path_state == fvault::DirEmptyState::NotFound ||
+          empty_path_state == fvault::DirEmptyState::Error);
+    CHECK(!fvault::is_directory_empty("", &err));
+
+    const fs::path file_path = base / "sample.txt";
+    {
+        std::ofstream ofs(file_path);
+        ofs << "data";
+    }
+    CHECK(fvault::check_directory_empty(base, &err) == fvault::DirEmptyState::NotEmpty);
+    CHECK(!fvault::is_directory_empty(base, &err));
+
+    CHECK(fvault::check_directory_empty(file_path, &err) == fvault::DirEmptyState::NotDirectory);
+    CHECK(!fvault::is_directory_empty(file_path, &err));
+
+    const fs::path nonexistent = base / "no_such_subdir";
+    CHECK(fvault::check_directory_empty(nonexistent, &err) == fvault::DirEmptyState::NotFound);
+    CHECK(!fvault::is_directory_empty(nonexistent, &err));
+
+    // Safe invocation of find_busy_processes (including shell-like characters).
+    const std::string busy_missing =
+        fvault::find_busy_processes(base / "no_such; echo INJECTED");
+    CHECK(!busy_missing.empty());
+    CHECK(busy_missing != "INJECTED");
+    CHECK(busy_missing.find("INJECTED\n") == std::string::npos);
+    CHECK(busy_missing.find("\nINJECTED") == std::string::npos);
+
+    const fs::path empty_sub = base / "empty_sub";
+    CHECK(fs::create_directories(empty_sub, ec));
+    const std::string busy_empty = fvault::find_busy_processes(empty_sub);
+    // fuser -m inspects the containing filesystem, so either empty (no busy PIDs)
+    // or a safe non-empty summary is acceptable; ensure no shell-like sentinel error.
+    CHECK(busy_empty.empty() || busy_empty.find("INJECTED") == std::string::npos);
+
+    fs::remove_all(base, ec);
+    CHECK(!fs::exists(base, ec));
+}
+
 }  // namespace
 
 int main() {
@@ -405,6 +561,8 @@ int main() {
     test_disable_core_dump();
     test_read_password_no_echo_pipe();
     test_process_runner_basic_and_errors();
+    test_mount_inspector_parse_and_find();
+    test_mount_inspector_dir_empty_and_busy();
 
     if (g_failures != 0) {
         std::cerr << "Total failures: " << g_failures << '\n';

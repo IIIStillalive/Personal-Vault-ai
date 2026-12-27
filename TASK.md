@@ -15,15 +15,15 @@
 
 ## M1：底层安全与系统模块
 
-- [ ] **实现 `secure_memory` 模块**（`include/fvault/secure_memory.hpp`、`src/secure_memory.cpp`）
+- [x] **实现 `secure_memory` 模块**（`include/fvault/secure_memory.hpp`、`src/secure_memory.cpp`）
   - 实现 `SecureString`：禁用拷贝、支持移动、尽力 `mlock()`、析构与释放前调用 `explicit_bzero()` 清零。
   - 实现 `disable_core_dump()`：调用 `prctl(PR_SET_DUMPABLE, 0)`。
   - 实现 `read_password_no_echo()`：用 RAII 封装 `termios` 关闭 `ECHO`，确保正常退出、异常或 `SIGINT` 时恢复终端状态。
-- [ ] **实现 `process_runner` 模块**（`include/fvault/process_runner.hpp`、`src/process_runner.cpp`）
+- [x] **实现 `process_runner` 模块**（`include/fvault/process_runner.hpp`、`src/process_runner.cpp`）
   - 基于 `fork()` + `execvp()` + `pipe()` 执行外部命令，严禁 `system()`/`popen()`。
   - 支持通过 `stdin` 管道传入 `SecureString` 后立即关闭写端。
   - 捕获 `stdout`/`stderr` 与退出码，父进程调用 `waitpid()` 回收，子进程 `execvp` 失败调用 `_exit(127)`。
-- [ ] **实现 `mount_inspector` 模块**（`include/fvault/mount_inspector.hpp`、`src/mount_inspector.cpp`）
+- [x] **实现 `mount_inspector` 模块**（`include/fvault/mount_inspector.hpp`、`src/mount_inspector.cpp`）
   - 解析 `/proc/self/mounts`，准确判断目标挂载点是否已挂载 `fuse.gocryptfs`。
   - 实现挂载点目录非空检测。
   - 封装 `fuser -m <mount_dir>` 查询挂载点占用进程信息。

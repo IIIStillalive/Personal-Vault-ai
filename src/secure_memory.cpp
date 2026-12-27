@@ -3,6 +3,7 @@
 #endif
 
 #include "fvault/secure_memory.hpp"
+#include "fvault/sys_utils.hpp"
 
 #include <string.h>
 #include <sys/mman.h>
@@ -99,12 +100,6 @@ void set_error(std::string* error_out, const std::string& message) {
     if (error_out != nullptr) {
         *error_out = message;
     }
-}
-
-std::string format_errno_message(const char* prefix, int errnum) {
-    std::string msg(prefix);
-    msg += std::strerror(errnum);
-    return msg;
 }
 
 bool write_all(int fd, const char* buf, size_t len, bool stop_on_sigint = false) noexcept {
