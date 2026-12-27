@@ -22,6 +22,11 @@ target_include_directories(fvault_core PUBLIC
 )
 target_compile_features(fvault_core PUBLIC cxx_std_17)
 
+add_executable(fvault
+    src/main.cpp
+)
+target_link_libraries(fvault PRIVATE fvault_core)
+
 add_executable(test_m1_modules
     tests/test_m1_modules.cpp
 )
