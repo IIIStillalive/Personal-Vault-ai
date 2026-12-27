@@ -10,5 +10,17 @@ add_compile_options(-Wall -Wextra -Werror)
 include(CTest)
 enable_testing()
 
-# Library and executable targets will be added in M1-M3.
-# Unit tests will be registered with add_test() in M4.
+add_library(fvault_core STATIC
+    src/secure_memory.cpp
+    src/process_runner.cpp
+)
+target_include_directories(fvault_core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+target_compile_features(fvault_core PUBLIC cxx_std_17)
+
+add_executable(test_m1_modules
+    tests/test_m1_modules.cpp
+)
+target_link_libraries(test_m1_modules PRIVATE fvault_core)
+add_test(NAME test_m1_modules COMMAND test_m1_modules)
