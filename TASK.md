@@ -42,7 +42,7 @@
 
 ## M3：CLI 入口与交互
 
-- [ ] **实现 `src/main.cpp`**
+- [x] **实现 `src/main.cpp`**
   - 入口第一时间调用 `disable_core_dump()`。
   - 解析子命令 `init` / `open` / `lock` / `status` 及可选参数 `--mount <mount_dir>`、`--help`。
   - 对接无回显口令输入（`init` 含二次确认），根据 `VaultError` 输出清晰错误提示与合理退出码。
