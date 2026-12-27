@@ -30,12 +30,12 @@
 
 ## M2：加密后端与状态机
 
-- [ ] **定义 `IVaultBackend` 接口与错误码**（`include/fvault/vault_backend.hpp`）
-- [ ] **实现 `GocryptfsBackend`**（`include/fvault/gocryptfs_backend.hpp`、`src/gocryptfs_backend.cpp`）
+- [x] **定义 `IVaultBackend` 接口与错误码**（`include/fvault/vault_backend.hpp`）
+- [x] **实现 `GocryptfsBackend`**（`include/fvault/gocryptfs_backend.hpp`、`src/gocryptfs_backend.cpp`）
   - `init`：创建 `cipher/`（权限 `0700`）并调用 `gocryptfs -init -q`，通过管道传口令。
   - `mount`：调用 `gocryptfs -q <cipher_dir> <mount_dir>`，将退出码 `12` 映射为 `VaultError::InvalidPassword`。
   - `unmount`：执行 `sync()` 后调用 `fusermount3 -u`（不存在时回退 `fusermount -u`），处理 `EBUSY` 占用错误。
-- [ ] **实现 `VaultManager` 与 `vault.meta` 读写**（`include/fvault/vault_manager.hpp`、`src/vault_manager.cpp`）
+- [x] **实现 `VaultManager` 与 `vault.meta` 读写**（`include/fvault/vault_manager.hpp`、`src/vault_manager.cpp`）
   - 实现 `vault.meta`（`key=value`）解析与持久化，处理文件缺失或损坏情况。
   - 串联状态机：`UNINITIALIZED` / `LOCKED` / `UNLOCKED` / `DIRTY`。
   - 串联 `init` / `open` / `lock` / `status` 业务流程与前置安全校验。

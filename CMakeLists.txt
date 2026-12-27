@@ -14,6 +14,8 @@ add_library(fvault_core STATIC
     src/secure_memory.cpp
     src/process_runner.cpp
     src/mount_inspector.cpp
+    src/gocryptfs_backend.cpp
+    src/vault_manager.cpp
 )
 target_include_directories(fvault_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -25,3 +27,9 @@ add_executable(test_m1_modules
 )
 target_link_libraries(test_m1_modules PRIVATE fvault_core)
 add_test(NAME test_m1_modules COMMAND test_m1_modules)
+
+add_executable(test_vault_manager
+    tests/test_vault_manager.cpp
+)
+target_link_libraries(test_vault_manager PRIVATE fvault_core)
+add_test(NAME test_vault_manager COMMAND test_vault_manager)

@@ -55,9 +55,23 @@ DirEmptyState check_directory_empty(const std::filesystem::path& dir,
 bool is_directory_empty(const std::filesystem::path& dir,
                         std::string* error_out = nullptr);
 
+enum class BusyCheckStatus {
+    NoBusy,
+    Busy,
+    Failed
+};
+
+struct BusyProcessResult {
+    BusyCheckStatus status = BusyCheckStatus::NoBusy;
+    std::string detail;
+};
+
 // Queries busy processes holding `mount_dir` via `fuser -m -v <mount_dir>`
-// without invoking a shell. Returns an empty string when no processes are busy.
-// If `fuser` is unavailable or fails, returns a safe human-readable summary.
+// without invoking a shell, returning a structured status and summary.
+BusyProcessResult inspect_busy_processes(const std::filesystem::path& mount_dir);
+
+// Convenience wrapper returning inspect_busy_processes(mount_dir).detail.
+// Returns an empty string when no processes are busy.
 std::string find_busy_processes(const std::filesystem::path& mount_dir);
 
 }  // namespace fvault
