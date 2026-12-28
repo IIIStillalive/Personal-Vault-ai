@@ -288,8 +288,15 @@ BusyProcessResult inspect_busy_processes(const std::filesystem::path& mount_dir)
                 "Unable to inspect busy processes: fuser is not installed."};
     }
 
+    // psmisc fuser (e.g. Ubuntu 24.04's 23.7) rejects "--" with "No process specification given".
+    // Prefix "./" if a relative path begins with '-' to prevent option injection.
+    std::string target_arg = mount_dir.string();
+    if (!target_arg.empty() && target_arg[0] == '-') {
+        target_arg = "./" + target_arg;
+    }
+
     const ProcessResult result =
-        run_process({fuser_path->string(), "-m", "-v", "--", mount_dir.string()});
+        run_process({fuser_path->string(), "-m", "-v", target_arg});
     if (!result.started) {
         return {BusyCheckStatus::Failed,
                 "Failed to execute fuser: " + result.error_message};

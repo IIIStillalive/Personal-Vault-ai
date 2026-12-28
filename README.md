@@ -189,7 +189,7 @@ filevault/
 4. **防转储与无回显输入**：`main()` 入口第一时间调用 `disable_core_dump()`（`prctl(PR_SET_DUMPABLE, 0)`）；`read_password_no_echo()` 使用 RAII 封装 `termios` 关闭 `ECHO`，并处理异常与 `SIGINT` 以恢复终端状态。
 5. **禁 Shell 子进程执行（`process_runner`）**：所有外部命令（`gocryptfs`、`fusermount3`/`fusermount`、`fuser`）通过 `fork()` + `execvp()` + `pipe()` 参数数组直接调用，严禁 `system()`/`popen()` 或 `/bin/sh -c`；口令仅写入子进程匿名 `stdin` 管道后立即关闭写端，父进程调用 `waitpid()` 回收，子进程 `execvp()` 失败调用 `_exit(127)`。
 6. **`vault.meta` 安全读写与原子落盘**：读取时使用 `O_RDONLY | O_NOFOLLOW | O_CLOEXEC` 并校验普通文件与大小上限；写入时先以 `O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC`、`0600` 权限创建同目录唯一临时文件，依次完成写入、`fsync()`、关闭、`rename()` 原子替换以及父目录 `fsync()`。
-7. **挂载表解析与结构化占用检测（`mount_inspector`）**：解析 `/proc/self/mounts` 时解码八进制转义（如 `\040`、`\011`、`\012`、`\134`），对挂载路径进行词法规范化（`lexically_normal()` 并去除尾斜杠），多条叠挂记录取最后一条以符合 Linux 内核挂载表语义；锁定遇到占用时调用 `fuser -m -v -- <mount_dir>` 返回结构化的 `BusyProcessResult`（`NoBusy` / `Busy` / `Failed`）及详情摘要。
+7. **挂载表解析与结构化占用检测（`mount_inspector`）**：解析 `/proc/self/mounts` 时解码八进制转义（如 `\040`、`\011`、`\012`、`\134`），对挂载路径进行词法规范化（`lexically_normal()` 并去除尾斜杠），多条叠挂记录取最后一条以符合 Linux 内核挂载表语义；锁定遇到占用时调用 `fuser -m -v <mount_dir>`（对 `-` 开头相对路径补 `./` 防选项注入，兼容 psmisc `fuser` 23.7）返回结构化的 `BusyProcessResult`（`NoBusy` / `Busy` / `Failed`）及详情摘要。
 
 ## AI 辅助研发流程
 
